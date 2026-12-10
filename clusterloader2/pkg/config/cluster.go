@@ -90,6 +90,7 @@ type PrometheusConfig struct {
 	ServiceName string
 	// ProxyScheme is the apiserver service-proxy scheme (http or https). Default http.
 	ProxyScheme                string
+	EnableGrafana              bool
 	EnablePushgateway          bool
 	ScrapeEtcd                 bool
 	ScrapeNodeExporter         bool

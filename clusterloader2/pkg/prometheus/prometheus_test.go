@@ -118,3 +118,74 @@ func TestWaitForCRDsEstablishedTimeout(t *testing.T) {
 		t.Errorf("expected error to mention unestablished CRD, got: %v", err)
 	}
 }
+
+func TestGrafanaManifestsSeparateFromCore(t *testing.T) {
+	coreFiles, err := fs.Glob(manifestsFS, coreManifests)
+	if err != nil {
+		t.Fatalf("fs.Glob(%q) error = %v", coreManifests, err)
+	}
+	for _, f := range coreFiles {
+		if strings.HasPrefix(f, "grafana-") {
+			t.Errorf("coreManifests unexpectedly matched grafana manifest %q", f)
+		}
+	}
+
+	grafanaFiles, err := fs.Glob(manifestsFS, grafanaManifests)
+	if err != nil {
+		t.Fatalf("fs.Glob(%q) error = %v", grafanaManifests, err)
+	}
+	if len(grafanaFiles) == 0 {
+		t.Fatalf("fs.Glob(%q) matched no files", grafanaManifests)
+	}
+
+	templateProvider := config.NewTemplateProvider(manifestsFS)
+	for _, f := range grafanaFiles {
+		objs, err := templateProvider.TemplateToObjects(f, nil)
+		if err != nil {
+			t.Errorf("TemplateToObjects(%q) error = %v", f, err)
+			continue
+		}
+		if len(objs) == 0 {
+			t.Errorf("TemplateToObjects(%q) returned 0 objects", f)
+		}
+	}
+}
+
+func countServiceMonitors(t *testing.T, glob string) int {
+	t.Helper()
+	files, err := fs.Glob(manifestsFS, glob)
+	if err != nil {
+		t.Fatalf("fs.Glob(%q) error = %v", glob, err)
+	}
+	templateProvider := config.NewTemplateProvider(manifestsFS)
+	count := 0
+	for _, f := range files {
+		objs, err := templateProvider.TemplateToObjects(f, map[string]interface{}{"Nodes": 100})
+		if err != nil {
+			t.Fatalf("TemplateToObjects(%q) error = %v", f, err)
+		}
+		for _, obj := range objs {
+			if obj.GetKind() == "ServiceMonitor" {
+				count++
+			}
+		}
+	}
+	return count
+}
+
+func TestExpectedCoreTargets(t *testing.T) {
+	coreSMs := countServiceMonitors(t, coreManifests)
+	grafanaSMs := countServiceMonitors(t, grafanaManifests)
+	if coreSMs != 2 {
+		t.Errorf("coreManifests ServiceMonitor count = %d, want 2", coreSMs)
+	}
+	if grafanaSMs != 1 {
+		t.Errorf("grafanaManifests ServiceMonitor count = %d, want 1", grafanaSMs)
+	}
+	if got := expectedCoreTargets(true); got != coreSMs+grafanaSMs+1 {
+		t.Errorf("expectedCoreTargets(true) = %d, want %d", got, coreSMs+grafanaSMs+1)
+	}
+	if got := expectedCoreTargets(false); got != coreSMs+1 {
+		t.Errorf("expectedCoreTargets(false) = %d, want %d", got, coreSMs+1)
+	}
+}

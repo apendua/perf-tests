@@ -63,6 +63,7 @@ const (
 	// All paths here are relative to manifests dir.
 	crdManifests                 = "0prometheus-operator-0*CustomResourceDefinition.yaml"
 	coreManifests                = "*.yaml"
+	grafanaManifests             = "grafana/*.yaml"
 	defaultServiceMonitors       = "default/*.yaml"
 	kubeStateMetricsManifests    = "exporters/kube-state-metrics/*.yaml"
 	masterIPServiceMonitors      = "master-ip/*.yaml"
@@ -99,7 +100,8 @@ func InitFlags(p *config.PrometheusConfig) {
 	flags.StringEnvVar(&p.ServiceName, "prometheus-service", "PROMETHEUS_SERVICE", prom.DefaultServiceName, "Name of the Service in the monitoring namespace used for in-cluster PromQL (apiserver proxy).")
 	flags.StringEnvVar(&p.ProxyScheme, "prometheus-scheme", "PROMETHEUS_SCHEME", prom.DefaultProxyScheme, "Scheme used for apiserver service proxy to Prometheus (http or https). Default http matches kube-prometheus.")
 	flags.BoolEnvVar(&p.TearDownServer, "tear-down-prometheus-server", "TEAR_DOWN_PROMETHEUS_SERVER", true, "Whether to tear-down the prometheus server after tests (if set-up).")
-	flags.BoolEnvVar(&p.EnablePushgateway, "enable-pushgateway", "PROMETHEUS_ENABLE_PUSHGATEWAY", false, "Whether to set-up the Pushgateway. Only work with enabled Prometheus server.")
+	flags.BoolEnvVar(&p.EnableGrafana, "enable-grafana", "PROMETHEUS_ENABLE_GRAFANA", true, "Whether to set-up Grafana. Only works with enabled Prometheus server.")
+	flags.BoolEnvVar(&p.EnablePushgateway, "enable-pushgateway", "PROMETHEUS_ENABLE_PUSHGATEWAY", false, "Whether to set-up the Pushgateway. Only works with enabled Prometheus server.")
 	flags.BoolEnvVar(&p.ScrapeEtcd, "prometheus-scrape-etcd", "PROMETHEUS_SCRAPE_ETCD", false, "Whether to scrape etcd metrics.")
 	flags.BoolEnvVar(&p.ScrapeNodeExporter, "prometheus-scrape-node-exporter", "PROMETHEUS_SCRAPE_NODE_EXPORTER", false, "Whether to scrape node exporter metrics.")
 	flags.BoolEnvVar(&p.ScrapeWindowsNodeExporter, "prometheus-scrape-windows-node-exporter", "PROMETHEUS_SCRAPE_WINDOWS_NODE_EXPORTER", false, "Whether to scrape Windows node exporter metrics.")
@@ -306,6 +308,12 @@ func (pc *Controller) SetUpPrometheusStack() error {
 	}
 	if err := pc.applyDefaultManifests(coreManifests); err != nil {
 		return err
+	}
+	if pc.clusterLoaderConfig.PrometheusConfig.EnableGrafana {
+		klog.V(2).Infof("Applying Grafana in the cluster.")
+		if err := pc.applyDefaultManifests(grafanaManifests); err != nil {
+			return err
+		}
 	}
 	if pc.clusterLoaderConfig.PrometheusConfig.ScrapeNodeExporter {
 		if err := pc.runNodeExporter(); err != nil {
@@ -700,15 +708,24 @@ func (pc *Controller) waitForPrometheusToBeHealthy() error {
 	)
 }
 
+func expectedCoreTargets(enableGrafana bool) int {
+	// Baseline floor: prometheus and prometheus-operator ServiceMonitors plus at least one
+	// cluster scrape target (e.g. apiserver or default ServiceMonitors).
+	// When Grafana is enabled, its ServiceMonitor adds a 4th expected target.
+	if enableGrafana {
+		return 4
+	}
+	return 3
+}
+
 func (pc *Controller) isPrometheusReady(ctx context.Context) (bool, error) {
 	// do not log prometheus error for large clusters
 	logPrometheusError := pc.clusterLoaderConfig.ClusterConfig.Nodes < 5000
 
 	// TODO(mm4tt): Re-enable kube-proxy monitoring and expect more targets.
 	// This is a safeguard from a race condition where the prometheus server is started before
-	// targets are registered. These 4 targets are always expected, in all possible configurations:
-	// prometheus, prometheus-operator, grafana, apiserver
-	expectedTargets := 4
+	// targets are registered.
+	expectedTargets := expectedCoreTargets(pc.clusterLoaderConfig.PrometheusConfig.EnableGrafana)
 	if pc.clusterLoaderConfig.PrometheusConfig.ScrapeEtcd {
 		// If scraping etcd is enabled (or it's kubemark where we scrape etcd unconditionally) we need
 		// a bit more complicated logic to asses whether all targets are ready. Etcd metric port has

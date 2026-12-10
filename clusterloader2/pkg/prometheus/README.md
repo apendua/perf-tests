@@ -10,6 +10,8 @@ Prometheus stack in ClusterLoader2 framework.
 
 ## How to connect to Grafana UI
 
+Grafana is deployed by default when `--enable-prometheus-server=true` (pass `--enable-grafana=false` or `PROMETHEUS_ENABLE_GRAFANA=false` to skip it, e.g. in automated CI runs).
+
 1. ``kubectl --namespace monitoring port-forward svc/grafana 3000 --address=0.0.0.0``
 2. Visit http://localhost:3000
 3. Login/password: admin/admin
